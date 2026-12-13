@@ -2,7 +2,6 @@
 #define GUI_SHADER_MANAGER_H_
 
 #include <epoxy/gl.h>
-#include <model/transform.h>
 
 #include <string>
 #include <unordered_map>
@@ -50,6 +49,14 @@ class ShaderMngr {
   void set_u_mat4(const std::string& uniform_name, const float* v,
                   bool row_major = true);
   void set_u_mat3(const std::string& uniform_name, const float* v);
+
+  // Array uniforms for point lights
+  void set_u_float3_array(const std::string& uniform_name, const float* values,
+                          int count);
+  void set_u_float_array(const std::string& uniform_name, const float* values,
+                         int count);
+  void set_u_bool_array(const std::string& uniform_name, const bool* values,
+                        int count);
 
  private:
   GLuint ID_ = 0;

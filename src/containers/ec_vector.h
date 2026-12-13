@@ -67,29 +67,6 @@ class Vector {
       : start_{nullptr, aligned_deleter_()},
         fin_(nullptr),
         end_of_memory_(nullptr) {};
-  // parametrized constructor for fixed size vector (explicit is used in order
-  // to avoid automatic type conversion)
-  explicit Vector(size_type n) : Vector() {
-    if (n == 0) {
-      return;
-    } else if (n > max_size()) {
-      throw std::length_error("Vector: size exceeds max_size()");
-    }
-    start_.reset(allocate_aligned_(n));
-    std::uninitialized_value_construct_n(start_.get(), n);
-    end_of_memory_ = fin_ = start_.get() + n;
-  }
-  // initializer list constructor (allows creating lists with initializer lists)
-  Vector(std::initializer_list<value_type> const& items) : Vector() {
-    auto size = items.size();
-    if (size == 0) {
-      return;
-    }
-
-    start_.reset(allocate_aligned_(size));
-    std::uninitialized_copy_n(items.begin(), size, begin());
-    end_of_memory_ = fin_ = start_.get() + size;
-  }
   // copy constructor
   Vector(const Vector& v) : Vector() {
     auto cap = v.capacity();
@@ -107,6 +84,43 @@ class Vector {
       : start_{std::move(v.start_)},
         fin_{std::exchange(v.fin_, nullptr)},
         end_of_memory_{std::exchange(v.end_of_memory_, nullptr)} {}
+  // parametrized constructor to create specificly sized vector (explicit is
+  // used in order to avoid automatic type conversion)
+  explicit Vector(size_type n) : Vector() {
+    if (n == 0) {
+      return;
+    } else if (n > max_size()) {
+      throw std::length_error("Vector: size exceeds max_size()");
+    }
+    start_.reset(allocate_aligned_(n));
+    std::uninitialized_value_construct_n(start_.get(), n);
+    end_of_memory_ = fin_ = start_.get() + n;
+  }
+  // initializer list value constructor
+  Vector(std::initializer_list<value_type> const& items) : Vector() {
+    auto size = items.size();
+    if (size == 0) {
+      return;
+    }
+
+    start_.reset(allocate_aligned_(size));
+    std::uninitialized_copy_n(items.begin(), size, begin());
+    end_of_memory_ = fin_ = start_.get() + size;
+  }
+  // Constructs a vector with n copies of elements with value val
+  Vector(size_type n, const_reference val) : Vector(n) {
+    for (iterator it = begin(); it != end(); ++it) {
+      *it = val;
+    }
+  }
+  // Constructs a vector with the contents of the range [first, last).
+  Vector(const_iterator first, const_iterator last) : Vector() {
+    for (; first != last; ++first) {
+      push_back(*first);
+    }
+  }
+  Vector(iterator first, iterator last)
+      : Vector(const_iterator(first), const_iterator(last)) {}
   // dtor
   ~Vector() noexcept {
     std::destroy_n(begin(), size());

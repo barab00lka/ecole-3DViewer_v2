@@ -14,23 +14,20 @@ using ec::Vector;
 struct Texture {
   static constexpr int kMaxSize = 1024;
 
-  int width = 0;
-  int height = 0;
-  // RGB pixel data, exactly width * height * 3 bytes, tightly packed.
+  int width = 0, height = 0;
   Vector<uint8_t> pixels;
+  std::string path;
 
-  // Loads a .bmp file and converts it to RGB. Throws std::invalid_argument
-  // on any failure (unreadable file, unsupported format, or size > kMaxSize).
+  // // Loads a .bmp file and converts it to RGB. Throws std::invalid_argument
+  // // on any failure (unreadable file, unsupported format, or size >
+  // kMaxSize).
   static Texture load_from_bmp(const std::string& path);
 
-  // Saves the texture pixels to a BMP file.
-  static bool save_to_bmp(const Texture& t, const std::string& path);
-
-  // Draws UV edges of the given mesh onto a copy of the texture pixels,
-  // using the specified color. Returns the resulting texture.
+  // Returns a copy of the given texture with UV edges of
+  // the given Mesh drawn onto it using the specified color.
   // UV coordinates are mapped to pixel space with (0,0) at the top-left.
-  static Texture draw_uv_edges(const Texture& t, const Mesh& m,
-                               const ColorRGBA& color);
+  static Texture with_uv_mapping(const Texture& t, const Mesh& m,
+                                 const ColorRGBA& color);
 };
 
 }  // namespace ec::model

@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <stdexcept>
 #define STB_IMAGE_IMPLEMENTATION
 #include <thirdparty/stb/stb_image.h>
@@ -47,52 +46,6 @@ void draw_line(Vector<uint8_t>& pixels, int width, int height, int x0, int y0,
   }
 }
 
-bool write_bmp(const std::string& path, const Vector<uint8_t>& pixels,
-               int width, int height) {
-  const int row_bytes = width * 3;
-  const int padded_row = (row_bytes + 3) & ~3;
-  const int image_size = padded_row * height;
-  const int file_size = 14 + 40 + image_size;
-
-  std::ofstream f(path, std::ios::binary);
-  if (!f) return false;
-
-  uint8_t header[14] = {};
-  header[0] = 'B';
-  header[1] = 'M';
-  header[2] = static_cast<uint8_t>(file_size & 0xFF);
-  header[3] = static_cast<uint8_t>((file_size >> 8) & 0xFF);
-  header[4] = static_cast<uint8_t>((file_size >> 16) & 0xFF);
-  header[5] = static_cast<uint8_t>((file_size >> 24) & 0xFF);
-  header[10] = 54;
-  f.write(reinterpret_cast<const char*>(header), 14);
-
-  uint8_t dib[40] = {};
-  dib[0] = 40;
-  dib[4] = static_cast<uint8_t>(width & 0xFF);
-  dib[5] = static_cast<uint8_t>((width >> 8) & 0xFF);
-  dib[6] = static_cast<uint8_t>((width >> 16) & 0xFF);
-  dib[7] = static_cast<uint8_t>((width >> 24) & 0xFF);
-  dib[8] = static_cast<uint8_t>(height & 0xFF);
-  dib[9] = static_cast<uint8_t>((height >> 8) & 0xFF);
-  dib[10] = static_cast<uint8_t>((height >> 16) & 0xFF);
-  dib[11] = static_cast<uint8_t>((height >> 24) & 0xFF);
-  dib[12] = 1;
-  dib[14] = 24;
-  f.write(reinterpret_cast<const char*>(dib), 40);
-
-  Vector<uint8_t> pad_row(padded_row);
-  for (int y = height - 1; y >= 0; --y) {
-    const std::size_t row_start = static_cast<std::size_t>(y) * width * 3;
-    f.write(reinterpret_cast<const char*>(pixels.data() + row_start),
-            row_bytes);
-    f.write(reinterpret_cast<const char*>(pad_row.data()),
-            padded_row - row_bytes);
-  }
-
-  return f.good();
-}
-
 }  // namespace
 
 Texture Texture::load_from_bmp(const std::string& path) {
@@ -121,6 +74,7 @@ Texture Texture::load_from_bmp(const std::string& path) {
   }
 
   Texture t;
+  t.path = path;
   t.width = width;
   t.height = height;
   for (std::size_t i = 0; i < static_cast<std::size_t>(width) *
@@ -132,13 +86,8 @@ Texture Texture::load_from_bmp(const std::string& path) {
   return t;
 }
 
-bool Texture::save_to_bmp(const Texture& t, const std::string& path) {
-  if (t.width <= 0 || t.height <= 0 || t.pixels.empty()) return false;
-  return write_bmp(path, t.pixels, t.width, t.height);
-}
-
-Texture Texture::draw_uv_edges(const Texture& t, const Mesh& m,
-                               const ColorRGBA& color) {
+Texture Texture::with_uv_mapping(const Texture& t, const Mesh& m,
+                                 const ColorRGBA& color) {
   Texture out = t;
 
   const uint8_t r = static_cast<uint8_t>(color.r * 255.0f);

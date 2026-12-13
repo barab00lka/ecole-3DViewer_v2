@@ -60,7 +60,7 @@ Mesh Mesh::load_from_obj(const std::string& filename) {
         std::format("Failed to load model: {}\n", filename));
   }
   const fastObjMesh& m = *obj;
-  LOG_INFO(
+  LOG_WARN(
       "model",
       std::format("fastobj: pos {}, polygons {}, normals {}, texcoords {}\n",
                   m.position_count - 1, m.face_count, m.normal_count - 1,
@@ -111,6 +111,14 @@ Mesh Mesh::load_from_obj(const std::string& filename) {
     out.compute_vertex_normals();
   }
   return out;
+}
+
+void Mesh::compute_metadata(double file_size_kib) {
+  const auto [c, r] = calc_center_and_radius();
+  center = c;
+  radius = (r > 1e-6f) ? r : 1.0f;
+  size_kib = file_size_kib;
+  uniq_edge_count = count_uniq_edges();
 }
 
 void Mesh::compute_vertex_normals() {

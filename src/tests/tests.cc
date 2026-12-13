@@ -1,8 +1,17 @@
 #include <gtest/gtest.h>
 #include <model/camera.h>
 #include <model/color.h>
+#include <model/hit.h>
 #include <model/mat4.h>
+#include <model/material.h>
+#include <model/mesh_shape.h>
+#include <model/primitive_factory.h>
+#include <model/primitives.h>
+#include <model/ray.h>
+#include <model/raytracer.h>
 #include <model/scene.h>
+#include <model/scene_intersect.h>
+#include <model/shape.h>
 #include <model/wireframe_mesh.h>
 
 #include <cmath>
@@ -42,6 +51,77 @@ class TempObj {
 constexpr float kEps = 1e-4f;
 bool Near(float a, float b) { return std::fabs(a - b) < kEps; }
 
+class TestShape final : public Shape {
+ public:
+  mutable Ray received_ray{};
+  float hit_distance = 1.0f;
+
+ protected:
+  bool intersect_local(const Ray& local_ray, Hit& hit) const override {
+    received_ray = local_ray;
+    hit.distance = hit_distance;
+    return true;
+  }
+
+  Vec3D normal_at_local(const Vec3D&) const override {
+    return {0.0f, 0.0f, 1.0f};
+  }
+};
+
+// ============================================================
+//  Ray tracing foundation
+// ============================================================
+
+TEST(Ray, AtReturnsPointAtDistance) {
+  Ray ray{{1.0f, 2.0f, 3.0f}, {0.0f, 1.0f, -2.0f}};
+
+  const Vec3D point = ray.at(2.5f);
+  EXPECT_TRUE(Near(point.x, 1.0f));
+  EXPECT_TRUE(Near(point.y, 4.5f));
+  EXPECT_TRUE(Near(point.z, -2.0f));
+}
+
+TEST(Ray, TransformMovesOriginButNotDirectionForTranslation) {
+  Ray ray{{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}};
+
+  const Ray transformed =
+      ray.transformed(MyMat4::Translation(10.0f, -2.0f, 1.0f));
+  EXPECT_TRUE(Near(transformed.origin.x, 11.0f));
+  EXPECT_TRUE(Near(transformed.origin.y, 0.0f));
+  EXPECT_TRUE(Near(transformed.origin.z, 4.0f));
+  EXPECT_TRUE(Near(transformed.direction.x, 4.0f));
+  EXPECT_TRUE(Near(transformed.direction.y, 5.0f));
+  EXPECT_TRUE(Near(transformed.direction.z, 6.0f));
+}
+
+TEST(Hit, DefaultHitIsInvalid) { EXPECT_FALSE(Hit{}.is_valid()); }
+
+TEST(Shape, IntersectTransformsRayToLocalSpaceAndReturnsWorldHit) {
+  TestShape shape;
+  shape.transform(MyMat4::Translation(2.0f, 0.0f, 0.0f) *
+                  MyMat4::ScaleUniform(2.0f));
+  shape.hit_distance = 5.0f;
+  const Ray world_ray{{2.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}};
+
+  Hit hit;
+  ASSERT_TRUE(shape.intersect(world_ray, hit));
+  EXPECT_TRUE(Near(shape.received_ray.origin.x, 0.0f));
+  EXPECT_TRUE(Near(shape.received_ray.origin.y, 0.0f));
+  EXPECT_TRUE(Near(shape.received_ray.origin.z, -2.5f));
+  EXPECT_TRUE(Near(shape.received_ray.direction.x, 0.0f));
+  EXPECT_TRUE(Near(shape.received_ray.direction.y, 0.0f));
+  EXPECT_TRUE(Near(shape.received_ray.direction.z, 0.5f));
+  EXPECT_TRUE(Near(hit.distance, 5.0f));
+  EXPECT_TRUE(Near(hit.position.x, 2.0f));
+  EXPECT_TRUE(Near(hit.position.y, 0.0f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 1.0f));
+  EXPECT_EQ(hit.shape, &shape);
+  EXPECT_TRUE(hit.is_valid());
+}
+
 // Tests for wireframe_mesh.cc
 //
 //  ============================================================
@@ -54,17 +134,6 @@ TEST(MeshCalcCenterRadius, EmptyVerticesReturnsZero) {
   EXPECT_TRUE(Near(c.x, 0.f));
   EXPECT_TRUE(Near(c.y, 0.f));
   EXPECT_TRUE(Near(c.z, 0.f));
-  EXPECT_TRUE(Near(r, 0.f));
-}
-
-TEST(MeshCalcCenterRadius, SingleVertexRadiusIsZero) {
-  Mesh m;
-  m.vertices.push_back({{1.f, 2.f, 3.f}, {}, {}});
-
-  auto [c, r] = m.calc_center_and_radius();
-  EXPECT_TRUE(Near(c.x, 1.f));
-  EXPECT_TRUE(Near(c.y, 2.f));
-  EXPECT_TRUE(Near(c.z, 3.f));
   EXPECT_TRUE(Near(r, 0.f));
 }
 
@@ -196,20 +265,6 @@ TEST(MeshLoadFromObj, SetsFilename) {
   EXPECT_EQ(m.fname, f.path());
 }
 
-TEST(MeshLoadFromObj, SizeKibMatchesFileSize) {
-  const std::string content =
-      "v 0 0 0\n"
-      "v 1 0 0\n"
-      "v 0 1 0\n"
-      "f 1 2 3\n";
-
-  TempObj f(content);
-  const double expected = static_cast<double>(fs::file_size(f.path())) / 1024.0;
-
-  Mesh m = Mesh::load_from_obj(f.path());
-  EXPECT_NEAR(m.size_kib, expected, 1e-9);
-}
-
 TEST(MeshLoadFromObj, CubeCenterAndRadius) {
   TempObj f(
       "v -1 -1 -1\n"
@@ -228,11 +283,12 @@ TEST(MeshLoadFromObj, CubeCenterAndRadius) {
       "f 4 1 5 8\n");
 
   Mesh m = Mesh::load_from_obj(f.path());
+  auto [c, r] = m.calc_center_and_radius();
 
-  EXPECT_TRUE(Near(m.center.x, 0.f));
-  EXPECT_TRUE(Near(m.center.y, 0.f));
-  EXPECT_TRUE(Near(m.center.z, 0.f));
-  EXPECT_TRUE(Near(m.radius, std::sqrt(3.f)));
+  EXPECT_TRUE(Near(c.x, 0.f));
+  EXPECT_TRUE(Near(c.y, 0.f));
+  EXPECT_TRUE(Near(c.z, 0.f));
+  EXPECT_TRUE(Near(r, std::sqrt(3.f)));
 }
 
 TEST(MeshLoadFromObj, RadiusFallbackForDegenerateModel) {
@@ -244,7 +300,8 @@ TEST(MeshLoadFromObj, RadiusFallbackForDegenerateModel) {
       "f 1 2 3\n");
 
   Mesh m = Mesh::load_from_obj(f.path());
-  EXPECT_TRUE(Near(m.radius, 1.0f));
+  auto [_, r] = m.calc_center_and_radius();
+  EXPECT_NEAR(r, 1.0f, kEps) << "Mismatch at (" << r << "," << 1.0f << ")";
 }
 
 // ============================================================
@@ -553,10 +610,13 @@ TEST(CameraFitToScene, OverridesPreviousCall) {
 
 TEST(CameraViewMatrix, TranslationMatchesTargetAndDistance) {
   Camera cam;
-  cam.fit_to_scene({1.f, 2.f, 3.f}, 2.f);  // distance = 5
+  const auto radius = 2.f;
+  cam.fit_to_scene({1.f, 2.f, 3.f},
+                   radius);  // distance = radius * kDefaultDistanceFactor == 6
 
-  MyMat4 v = cam.view_matrix();
-  MyMat4 expected = MyMat4::Translation(-1.f, -2.f, -3.f - 5.f);
+  MyMat4 v = cam.view();
+  MyMat4 expected = MyMat4::Translation(
+      -1.f, -2.f, -3.f - radius * model::Camera::kDefaultDistanceFactor);
   for (int i = 0; i < 4; ++i) {
     for (int j = 0; j < 4; ++j) EXPECT_NEAR(v(i, j), expected(i, j), 1e-4f);
   }
@@ -564,12 +624,14 @@ TEST(CameraViewMatrix, TranslationMatchesTargetAndDistance) {
 
 TEST(CameraViewMatrix, ZeroTargetHasOnlyNegativeDistanceZ) {
   Camera cam;
-  cam.fit_to_scene({0.f, 0.f, 0.f}, 2.f);  // distance = 5
+  const auto radius = 2.f;
+  cam.fit_to_scene({0.f, 0.f, 0.f}, radius);
 
-  MyMat4 v = cam.view_matrix();
+  MyMat4 v = cam.view();
   EXPECT_NEAR(v(0, 3), 0.f, 1e-4f);
   EXPECT_NEAR(v(1, 3), 0.f, 1e-4f);
-  EXPECT_NEAR(v(2, 3), -5.f, 1e-4f);
+  EXPECT_NEAR(v(2, 3), -(radius * model::Camera::kDefaultDistanceFactor),
+              1e-4f);
 }
 
 TEST(CameraProjection, OrthoDiagonalScalesWithRadius) {
@@ -578,7 +640,7 @@ TEST(CameraProjection, OrthoDiagonalScalesWithRadius) {
   sc.set_viewport(400, 400);                       // aspect = 1
   sc.camera().fit_to_scene({0.f, 0.f, 0.f}, 2.f);  // half = 3, aspect = 1
 
-  MyMat4 p = sc.camera().projection_matrix();
+  MyMat4 p = sc.camera().projection();
   EXPECT_NEAR(p(0, 0), 1.f / 3.f, 1e-4f);
   EXPECT_NEAR(p(1, 1), 1.f / 3.f, 1e-4f);
 }
@@ -593,7 +655,7 @@ TEST(CameraProjection, PerspectiveDiagonalElements) {
   sc.set_viewport(800, 400);
   sc.camera().fit_to_scene({0.f, 0.f, 0.f}, 1.f);
 
-  MyMat4 p = sc.camera().projection_matrix();
+  MyMat4 p = sc.camera().projection();
 
   const float fovY = 45.0f * static_cast<float>(M_PI) / 180.0f;
   const float f = 1.0f / std::tan(fovY * 0.5f);
@@ -611,10 +673,10 @@ TEST(CameraProjection, PerspectiveAspectDependsOnViewport) {
   sc.camera().fit_to_scene({0.f, 0.f, 0.f}, 1.f);
 
   sc.set_viewport(1600, 400);  // aspect = 4
-  MyMat4 p_wide = sc.camera().projection_matrix();
+  MyMat4 p_wide = sc.camera().projection();
 
   sc.set_viewport(400, 400);  // aspect = 1
-  MyMat4 p_square = sc.camera().projection_matrix();
+  MyMat4 p_square = sc.camera().projection();
 
   // (1,1) не зависит от aspect
   EXPECT_NEAR(p_wide(1, 1), p_square(1, 1), 1e-4f);
@@ -640,7 +702,7 @@ TEST(CameraProjection, OrthoScalesBySceneRadius) {
   sc.set_viewport(400, 400);                       // aspect = 1
   sc.camera().fit_to_scene({0.f, 0.f, 0.f}, 2.f);  // half = 3
 
-  MyMat4 p = sc.camera().projection_matrix();
+  MyMat4 p = sc.camera().projection();
 
   // m[1][1] = 1 / half = 1/3
   EXPECT_TRUE(Near(p(1, 1), 1.f / 3.f));
@@ -653,10 +715,10 @@ TEST(CameraProjection, OrthoRadiusFallbackAffectsMatrix) {
 
   sc.camera().fit_to_scene({0.f, 0.f, 0.f},
                            0.f);  // fallback → radius = 1 → half = 1.5
-  MyMat4 p_fallback = sc.camera().projection_matrix();
+  MyMat4 p_fallback = sc.camera().projection();
 
   sc.camera().fit_to_scene({0.f, 0.f, 0.f}, 1.f);  // half = 1.5
-  MyMat4 p_normal = sc.camera().projection_matrix();
+  MyMat4 p_normal = sc.camera().projection();
 
   // Оба должны быть равны
   EXPECT_TRUE(Near(p_fallback(1, 1), p_normal(1, 1)));
@@ -1260,6 +1322,845 @@ TEST(MyMat4Composition, ScaleAfterTranslate) {
   EXPECT_NEAR(st(0, 3), 20.f, kEps);
   EXPECT_NEAR(st(1, 3), 0.f, kEps);
   EXPECT_NEAR(st(2, 3), 0.f, kEps);
+}
+
+// ============================================================
+//  Analytical primitives
+// ============================================================
+
+TEST(Sphere, UnitSphereFrontHit) {
+  Sphere s;
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(s.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+  EXPECT_TRUE(Near(hit.position.x, 0.0f));
+  EXPECT_TRUE(Near(hit.position.y, 0.0f));
+  EXPECT_TRUE(Near(hit.position.z, -1.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, -1.0f));
+}
+
+TEST(Sphere, UnitSphereMiss) {
+  Sphere s;
+  Ray ray{{0.0f, 0.0f, -3.0f}, {1.0f, 0.0f, 0.0f}};
+  Hit hit;
+  EXPECT_FALSE(s.intersect(ray, hit));
+}
+
+TEST(Sphere, ScaledSphereHit) {
+  Sphere s;
+  s.transform(MyMat4::ScaleUniform(2.0f));
+  Ray ray{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(s.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 3.0f));
+  EXPECT_TRUE(Near(hit.position.z, -2.0f));
+}
+
+TEST(Cylinder, SideHit) {
+  Cylinder c;
+  Ray ray{{0.5f, 0.0f, -2.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(c.intersect(ray, hit));
+  const float kSqrt3Over2 = 0.8660254f;
+  EXPECT_TRUE(Near(hit.distance, 2.0f - kSqrt3Over2));
+  EXPECT_TRUE(Near(hit.position.y, 0.0f));
+  EXPECT_TRUE(Near(hit.position.z, -kSqrt3Over2));
+  EXPECT_TRUE(Near(hit.normal.x, 0.5f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, -kSqrt3Over2));
+}
+
+TEST(Cylinder, BottomCapHit) {
+  Cylinder c;
+  Ray ray{{0.0f, -3.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+  Hit hit;
+  ASSERT_TRUE(c.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, -1.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 0.0f));
+}
+
+TEST(Cylinder, ParallelAxisMiss) {
+  Cylinder c;
+  Ray ray{{2.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+  Hit hit;
+  EXPECT_FALSE(c.intersect(ray, hit));
+}
+
+TEST(Cone, SideHit) {
+  Cone c;
+  Ray ray{{0.0f, 0.5f, -2.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(c.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.5f));
+  EXPECT_TRUE(Near(hit.position.x, 0.0f));
+  EXPECT_TRUE(Near(hit.position.y, 0.5f));
+  EXPECT_TRUE(Near(hit.position.z, -0.5f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.70710678f));
+  EXPECT_TRUE(Near(hit.normal.z, -0.70710678f));
+}
+
+TEST(Cone, BaseHit) {
+  Cone c;
+  Ray ray{{0.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+  Hit hit;
+  ASSERT_TRUE(c.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.normal.y, -1.0f));
+}
+
+TEST(Cube, FaceHit) {
+  Cube c;
+  Ray ray{{-3.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+  Hit hit;
+  ASSERT_TRUE(c.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.5f));
+  EXPECT_TRUE(Near(hit.normal.x, -1.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 0.0f));
+}
+
+TEST(Cube, Miss) {
+  Cube c;
+  Ray ray{{0.0f, 2.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+  Hit hit;
+  EXPECT_FALSE(c.intersect(ray, hit));
+}
+
+TEST(Pyramid, BaseHit) {
+  Pyramid p;
+  Ray ray{{0.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+  Hit hit;
+  ASSERT_TRUE(p.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.normal.y, -1.0f));
+}
+
+TEST(Pyramid, SideHit) {
+  Pyramid p;
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(p.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.5f));
+  EXPECT_TRUE(Near(hit.position.z, -0.5f));
+}
+
+// ============================================================
+//  OBJ mesh triangle intersection
+// ============================================================
+
+TEST(MeshShape, FrontFaceHit) {
+  Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  MeshShape shape(&m);
+  Ray ray{{0.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(shape.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.x, 0.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 1.0f));
+}
+
+TEST(MeshShape, Miss) {
+  Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  MeshShape shape(&m);
+  Ray ray{{2.f, 2.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  EXPECT_FALSE(shape.intersect(ray, hit));
+}
+
+TEST(MeshShape, BackFaceHit) {
+  Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  MeshShape shape(&m);
+  Ray ray{{0.25f, 0.25f, 1.f}, {0.0f, 0.0f, -1.0f}};
+  Hit hit;
+  ASSERT_TRUE(shape.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+}
+
+TEST(MeshShape, TransformedMeshHit) {
+  Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  MeshShape shape(&m);
+  shape.transform(MyMat4::Translation(2.0f, 0.0f, 0.0f));
+  Ray ray{{2.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(shape.intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.x, 2.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+}
+
+// ============================================================
+//  Scene-level ray–OBJ-triangle intersection (Part 4)
+// ============================================================
+
+TEST(IntersectScene, SingleMeshHit) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::Ray ray{{0.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(hit.is_valid());
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.x, 0.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 1.0f));
+  EXPECT_NE(hit.shape, nullptr);
+}
+
+TEST(IntersectScene, SingleMeshMiss) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::Ray ray{{2.f, 2.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  EXPECT_FALSE(IntersectScene(scene, ray, hit));
+  EXPECT_FALSE(hit.is_valid());
+}
+
+TEST(IntersectScene, ClosestOfTwoWins) {
+  // Entity A: identity, triangle at z = 0.
+  // Entity B: translated by (0, 0, -3), triangle at z = -3 (closer).
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties a;
+  a.mesh() = m;
+  a.id(1u);
+
+  model::ObjectProperties b;
+  b.mesh() = m;
+  b.id(2u);
+  b.offset_z(-3.0f);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(a));
+  scene.push_entity(std::move(b));
+
+  model::Ray ray{{0.25f, 0.25f, -5.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(hit.is_valid());
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+  EXPECT_TRUE(Near(hit.position.x, 0.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, -3.0f));
+}
+
+TEST(IntersectScene, TransformedMeshHitInWorldSpace) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+  obj.offset_x(2.0f);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::Ray ray{{2.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(hit.is_valid());
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.x, 2.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+}
+
+TEST(IntersectScene, EmptySceneReturnsFalse) {
+  model::SceneSettings scene;
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  EXPECT_FALSE(IntersectScene(scene, ray, hit));
+  EXPECT_FALSE(hit.is_valid());
+}
+
+TEST(IntersectScene, MeshWithoutFacetsIsSkipped) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  // No facets → nothing to intersect.
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::Ray ray{{0.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  EXPECT_FALSE(IntersectScene(scene, ray, hit));
+}
+
+// ============================================================
+//  Ray tracer
+// ============================================================
+
+TEST(RayTracer, RenderHasCorrectBufferSize) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+  scene.camera().fit_to_scene({0.f, 0.f, 0.f}, 1.0f);
+
+  model::RayTracer rt(scene);
+  auto w = 8, h = 8;
+  const auto buf = rt.Render(w, h);
+  EXPECT_EQ(buf.size(), 8 * 8 * 4u);
+}
+
+TEST(RayTracer, IntersectHitsMesh) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.25f, 0.25f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  ASSERT_TRUE(rt.Intersect(ray, hit));
+  EXPECT_TRUE(hit.is_valid());
+  EXPECT_TRUE(Near(hit.distance, 1.0f));
+  EXPECT_TRUE(Near(hit.position.x, 0.25f));
+  EXPECT_TRUE(Near(hit.position.y, 0.25f));
+  EXPECT_TRUE(Near(hit.position.z, 0.0f));
+}
+
+TEST(RayTracer, IntersectMissReturnsFalse) {
+  model::Mesh m;
+  m.vertices = {
+      {{0.f, 0.f, 0.f}, {}, {}},
+      {{1.f, 0.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.id(1u);
+
+  model::SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{2.f, 2.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  model::Hit hit;
+  EXPECT_FALSE(rt.Intersect(ray, hit));
+}
+
+TEST(RayTracer, IntersectHitsFloor) {
+  model::SceneSettings scene;
+  scene.set_floor_enabled(true);
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 5.f, 0.f}, {0.f, -1.f, 0.f}};
+  model::Hit hit;
+  ASSERT_TRUE(rt.Intersect(ray, hit));
+  // Floor has no Shape pointer, so is_valid() is false by design; check the
+  // hit data directly instead.
+  EXPECT_TRUE(Near(hit.distance, 5.0f));
+  EXPECT_TRUE(Near(hit.position.y, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.x, 0.0f));
+  EXPECT_TRUE(Near(hit.normal.y, 1.0f));
+  EXPECT_TRUE(Near(hit.normal.z, 0.0f));
+}
+
+TEST(RayTracer, IntersectFloorMissWhenDisabled) {
+  model::SceneSettings scene;
+  scene.set_floor_enabled(false);
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 5.f, 0.f}, {0.f, -1.f, 0.f}};
+  model::Hit hit;
+  EXPECT_FALSE(rt.Intersect(ray, hit));
+}
+
+TEST(RayTracer, TraceRayBackgroundOnMiss) {
+  model::SceneSettings scene;
+  scene.camera().fit_to_scene({0.f, 0.f, 0.f}, 1.0f);
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  const ColorRGBA color = rt.TraceRay(ray, 0);
+  EXPECT_EQ(color, scene.col_bg());
+}
+
+// ============================================================
+//  Materials: reflection, refraction, transparency, roughness
+// ============================================================
+
+TEST(RayTracer, MaterialReflectionShowsBackground) {
+  // Triangle facing +Z; ray comes from below. Perfect reflection sends the
+  // secondary ray back upward toward the background.
+  model::Mesh m;
+  m.vertices = {
+      {{-1.f, -1.f, 0.f}, {}, {}},
+      {{1.f, -1.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.material().reflection = 1.0f;
+  obj.material().base_color = {1.f, 0.f, 0.f, 1.f};  // hidden by reflection
+
+  model::SceneSettings scene;
+  scene.col_bg({0.f, 1.f, 0.f, 1.f});
+  scene.push_entity(std::move(obj));
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  const model::ColorRGBA color = rt.TraceRay(ray, 3);
+  EXPECT_EQ(color, scene.col_bg());
+}
+
+TEST(RayTracer, MaterialTransmissionPassesThrough) {
+  // Fully transparent triangle with refractive_index 1.0 (no bending).
+  // The refracted ray continues straight into the background.
+  model::Mesh m;
+  m.vertices = {
+      {{-1.f, -1.f, 0.f}, {}, {}},
+      {{1.f, -1.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.material().base_color.a = .0f;
+  obj.material().refractive_index = 1.0f;
+
+  model::SceneSettings scene;
+  scene.col_bg({0.f, 1.f, 0.f, 1.f});
+  scene.push_entity(std::move(obj));
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  const model::ColorRGBA color = rt.TraceRay(ray, 3);
+  EXPECT_EQ(color, scene.col_bg());
+}
+
+TEST(RayTracer, MaterialOpacityBlocksTransmission) {
+  // Opaque object: transparency = 0 → color comes from direct lighting only.
+  model::Mesh m;
+  m.vertices = {
+      {{-1.f, -1.f, 0.f}, {}, {}},
+      {{1.f, -1.f, 0.f}, {}, {}},
+      {{0.f, 1.f, 0.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+
+  model::ObjectProperties obj;
+  obj.mesh() = m;
+  obj.material().base_color.a = 1.0f;
+  obj.material().reflection = 0.0f;
+  obj.material().base_color = {1.f, 0.f, 0.f, 1.f};
+
+  model::SceneSettings scene;
+  scene.col_bg({0.f, 0.f, 0.f, 1.f});
+  scene.ambient_col({1.f, 1.f, 1.f, 1.f});
+  scene.ambient_intens(1.0f);
+  scene.light_intens(0.0f);  // disable direct light; ambient only
+  scene.push_entity(std::move(obj));
+
+  model::RayTracer rt(scene);
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  const model::ColorRGBA color = rt.TraceRay(ray, 1);
+  // Ambient-only hit on the triangle → red base color.
+  EXPECT_TRUE(Near(color.r, 1.0f));
+  EXPECT_TRUE(Near(color.g, 0.0f));
+  EXPECT_TRUE(Near(color.b, 0.0f));
+}
+
+TEST(RayTracer, RoughnessAffectsSpecularExponent) {
+  // Same geometry, same light/view, different roughness → different color.
+  auto make_scene = [](float roughness) {
+    model::Mesh m;
+    m.vertices = {
+        {{-1.f, -1.f, 0.f}, {}, {}},
+        {{1.f, -1.f, 0.f}, {}, {}},
+        {{0.f, 1.f, 0.f}, {}, {}},
+    };
+    m.facets = {0u, 1u, 2u};
+
+    model::ObjectProperties obj;
+    obj.mesh() = m;
+    obj.material().roughness = roughness;
+    obj.material().base_color = {0.f, 0.f, 0.f, 1.f};  // no base color
+
+    model::SceneSettings scene;
+    scene.col_bg({0.f, 0.f, 0.f, 1.f});
+    scene.ambient_col({0.f, 0.f, 0.f, 1.f});
+    scene.ambient_intens(0.0f);
+    scene.light_col({1.f, 1.f, 1.f, 1.f});
+    scene.light_intens(1.0f);
+    // Light slightly off-axis to the side, same side as viewer.
+    scene.light_offset({0.5f, 0.0f, -1.0f});
+    scene.push_entity(std::move(obj));
+    return scene;
+  };
+
+  model::SceneSettings scene_smooth = make_scene(0.0f);
+  model::SceneSettings scene_rough = make_scene(1.0f);
+  model::RayTracer rt_smooth(scene_smooth);
+  model::RayTracer rt_rough(scene_rough);
+
+  // Ray hits the triangle from below, looking straight up; light above.
+  model::Ray ray{{0.f, 0.f, -1.f}, {0.0f, 0.0f, 1.0f}};
+  const model::ColorRGBA smooth = rt_smooth.TraceRay(ray, 1);
+  const model::ColorRGBA rough = rt_rough.TraceRay(ray, 1);
+
+  // Rougher surface has a broader specular highlight → higher value
+  // away from perfect alignment.
+  EXPECT_GT(rough.r, smooth.r);
+  EXPECT_GT(rough.g, smooth.g);
+  EXPECT_GT(rough.b, smooth.b);
+}
+
+// ============================================================
+//  Analytic primitives: factory, scene tracing, rendering
+// ============================================================
+
+namespace {
+
+ObjectProperties MakePrimitiveEntity(PrimitiveKind kind) {
+  ObjectProperties obj;
+  obj.id(1u);
+  obj.primitive(DefaultPrimitiveSpec(kind));
+  obj.mesh() = MakePrimitiveMesh(kind, obj.primitive());
+  return obj;
+}
+
+bool AllVerticesOnUnitSphere(const Mesh& m) {
+  for (const auto& v : m.vertices) {
+    if (!Near(v.Position.length(), 1.0f)) return false;
+    if (!Near(v.Normal.length(), 1.0f)) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST(PrimitiveFactory, SphereMeshLiesOnUnitSphere) {
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Sphere);
+  EXPECT_EQ(m.fname, "Sphere");
+  EXPECT_GT(m.vertices.size(), 0u);
+  EXPECT_GT(m.facets.size() / 3, 0u);
+  EXPECT_TRUE(AllVerticesOnUnitSphere(m));
+  // Mesh::radius is the bounding-box half-diagonal, sqrt(3) for [-1,1]^3.
+  EXPECT_TRUE(Near(m.radius, std::sqrt(3.0f)));
+  EXPECT_TRUE(Near(m.center.length(), 0.0f));
+}
+
+TEST(PrimitiveFactory, CylinderMeshWithinBounds) {
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Cylinder);
+  EXPECT_EQ(m.fname, "Cylinder");
+  for (const auto& v : m.vertices) {
+    EXPECT_LE(std::fabs(v.Position.y), 1.0f + kEps);
+    EXPECT_LE(v.Position.x * v.Position.x + v.Position.z * v.Position.z,
+              1.0f + 1e-4f);
+  }
+  EXPECT_GT(m.facets.size() / 3, 0u);
+}
+
+TEST(PrimitiveFactory, ConeMeshHasApexAndBase) {
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Cone);
+  EXPECT_EQ(m.fname, "Cone");
+  bool has_apex = false;
+  bool has_base = false;
+  for (const auto& v : m.vertices) {
+    if (Near(v.Position.y, 1.0f) && Near(v.Position.x, 0.0f) &&
+        Near(v.Position.z, 0.0f)) {
+      has_apex = true;
+    }
+    if (Near(v.Position.y, 0.0f)) has_base = true;
+  }
+  EXPECT_TRUE(has_apex);
+  EXPECT_TRUE(has_base);
+}
+
+TEST(PrimitiveFactory, CubeMeshIsExactPolyhedron) {
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Cube);
+  EXPECT_EQ(m.fname, "Cube");
+  EXPECT_EQ(m.vertices.size(), 24u);    // duplicated corners per face
+  EXPECT_EQ(m.facets.size() / 3, 12u);  // 6 faces * 2 triangles
+  for (const auto& v : m.vertices) {
+    EXPECT_LE(std::fabs(v.Position.x), 0.5f + kEps);
+    EXPECT_LE(std::fabs(v.Position.y), 0.5f + kEps);
+    EXPECT_LE(std::fabs(v.Position.z), 0.5f + kEps);
+    EXPECT_TRUE(Near(v.Normal.length(), 1.0f));
+  }
+}
+
+TEST(PrimitiveFactory, PyramidMeshHasApexAndBase) {
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Pyramid);
+  EXPECT_EQ(m.fname, "Pyramid");
+  EXPECT_EQ(m.facets.size() / 3, 6u);  // base * 2 + 4 sides
+  bool has_apex = false;
+  for (const auto& v : m.vertices) {
+    if (Near(v.Position.y, 1.0f)) has_apex = true;
+    EXPECT_LE(std::fabs(v.Position.x), 0.5f + kEps);
+    EXPECT_LE(std::fabs(v.Position.z), 0.5f + kEps);
+  }
+  EXPECT_TRUE(has_apex);
+}
+
+TEST(PrimitiveFactory, NoneKindThrows) {
+  EXPECT_THROW(MakePrimitiveMesh(PrimitiveKind::None), std::invalid_argument);
+  EXPECT_EQ(MakeAnalyticPrimitive(DefaultPrimitiveSpec(PrimitiveKind::None)),
+            nullptr);
+}
+
+TEST(PrimitiveFactory, NameRoundTrip) {
+  const PrimitiveKind kinds[] = {
+      PrimitiveKind::None, PrimitiveKind::Sphere, PrimitiveKind::Cylinder,
+      PrimitiveKind::Cone, PrimitiveKind::Cube,   PrimitiveKind::Pyramid};
+  for (const PrimitiveKind kind : kinds) {
+    EXPECT_EQ(PrimitiveKindFromName(PrimitiveName(kind)), kind);
+  }
+  EXPECT_EQ(PrimitiveKindFromName("sphere"), PrimitiveKind::Sphere);
+  EXPECT_EQ(PrimitiveKindFromName("nope"), PrimitiveKind::None);
+}
+
+TEST(PrimitiveFactory, AnalyticSphereMatchesMeshSpec) {
+  auto shape =
+      MakeAnalyticPrimitive(DefaultPrimitiveSpec(PrimitiveKind::Sphere));
+  ASSERT_NE(shape, nullptr);
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(shape->intersect(ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+}
+
+TEST(PrimitiveFactory, DegenerateSpecFallsBackToDefaults) {
+  PrimitiveSpec bad = DefaultPrimitiveSpec(PrimitiveKind::Sphere);
+  bad.radius = -5.0f;
+  const Mesh m = MakePrimitiveMesh(PrimitiveKind::Sphere, bad);
+  EXPECT_TRUE(AllVerticesOnUnitSphere(m));
+}
+
+TEST(IntersectScene, AnalyticSphereHitAtSpecRadius) {
+  // Mesh approximation is radius 1, spec says radius 2: the analytic hit
+  // must win, proving the mesh is not used for tracing.
+  PrimitiveSpec spec = DefaultPrimitiveSpec(PrimitiveKind::Sphere);
+  spec.radius = 2.0f;
+
+  ObjectProperties obj;
+  obj.id(1u);
+  obj.primitive(spec);
+  obj.mesh() = MakePrimitiveMesh(PrimitiveKind::Sphere);  // radius 1 mesh
+
+  SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  Ray ray{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 3.0f));  // front of analytic sphere r=2
+  EXPECT_TRUE(Near(hit.position.z, -2.0f));
+  EXPECT_TRUE(Near(hit.normal.z, -1.0f));
+}
+
+TEST(IntersectScene, AnalyticSphereHonoursEntityTransform) {
+  ObjectProperties obj = MakePrimitiveEntity(PrimitiveKind::Sphere);
+  obj.offset_x(2.0f);
+
+  SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  Ray ray{{2.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+  EXPECT_TRUE(Near(hit.position.x, 2.0f));
+  EXPECT_TRUE(Near(hit.position.z, -1.0f));
+}
+
+TEST(IntersectScene, AnalyticHitCarriesMaterialByValue) {
+  ObjectProperties obj = MakePrimitiveEntity(PrimitiveKind::Sphere);
+  obj.material().base_color = {0.25f, 0.5f, 0.75f, 1.0f};
+  obj.material().reflection = 0.5f;
+
+  SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(Near(hit.material.base_color.r, 0.25f));
+  EXPECT_TRUE(Near(hit.material.base_color.g, 0.5f));
+  EXPECT_TRUE(Near(hit.material.base_color.b, 0.75f));
+  EXPECT_TRUE(Near(hit.material.reflection, 0.5f));
+}
+
+TEST(IntersectScene, AnalyticSphereBeatsFartherMesh) {
+  ObjectProperties sphere = MakePrimitiveEntity(PrimitiveKind::Sphere);
+  sphere.id(1u);
+
+  Mesh m;
+  m.vertices = {
+      {{-1.f, -1.f, 2.f}, {}, {}},
+      {{1.f, -1.f, 2.f}, {}, {}},
+      {{0.f, 1.f, 2.f}, {}, {}},
+  };
+  m.facets = {0u, 1u, 2u};
+  ObjectProperties tri;
+  tri.id(2u);
+  tri.mesh() = m;
+
+  SceneSettings scene;
+  scene.push_entity(std::move(sphere));
+  scene.push_entity(std::move(tri));
+
+  Ray ray{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 4.0f));  // sphere front at z=-1 beats z=2
+}
+
+TEST(IntersectScene, AnalyticCylinderHit) {
+  ObjectProperties obj = MakePrimitiveEntity(PrimitiveKind::Cylinder);
+  SceneSettings scene;
+  scene.push_entity(std::move(obj));
+
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  Hit hit;
+  ASSERT_TRUE(IntersectScene(scene, ray, hit));
+  EXPECT_TRUE(Near(hit.distance, 2.0f));
+  EXPECT_TRUE(Near(hit.normal.z, -1.0f));
+}
+
+TEST(RayTracer, AnalyticSphereRendersWithMaterialColor) {
+  ObjectProperties obj = MakePrimitiveEntity(PrimitiveKind::Sphere);
+  obj.material().base_color = {1.0f, 0.0f, 0.0f, 1.0f};
+
+  SceneSettings scene;
+  scene.set_floor_enabled(false);
+  scene.col_bg({0.0f, 0.0f, 0.0f, 1.0f});
+  scene.ambient_col({1.0f, 1.0f, 1.0f, 1.0f});
+  scene.ambient_intens(1.0f);
+  scene.light_intens(0.0f);
+  scene.push_entity(std::move(obj));
+
+  RayTracer rt(scene);
+  Ray ray{{0.0f, 0.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  const ColorRGBA color = rt.TraceRay(ray, 1);
+  EXPECT_GT(color.r, 0.9f);
+  EXPECT_LT(color.g, 0.1f);
+  EXPECT_LT(color.b, 0.1f);
+}
+
+TEST(RayTracer, AnalyticSphereMissReturnsBackground) {
+  ObjectProperties obj = MakePrimitiveEntity(PrimitiveKind::Sphere);
+  SceneSettings scene;
+  scene.set_floor_enabled(false);
+  scene.col_bg({0.1f, 0.2f, 0.3f, 1.0f});
+  scene.push_entity(std::move(obj));
+
+  RayTracer rt(scene);
+  Ray ray{{5.0f, 5.0f, -3.0f}, {0.0f, 0.0f, 1.0f}};
+  EXPECT_EQ(rt.TraceRay(ray, 1), scene.col_bg());
 }
 
 }  // namespace

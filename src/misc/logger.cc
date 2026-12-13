@@ -1,24 +1,37 @@
 #include "logger.h"
 
-#ifndef NDEBUG
-
 #include <iostream>
 #include <mutex>
+#include <string_view>
 
-namespace ec::log {
+namespace s21::log {
 
 namespace {
+
 std::mutex& log_mutex() {
   static std::mutex m;
   return m;
 }
+
+void emit(std::ostream& os, std::string_view level, std::string_view ns,
+          std::string_view text) {
+  std::lock_guard<std::mutex> lock(log_mutex());
+  os << '[' << level << "][" << ns << "] " << text << '\n';
+  os.flush();
+}
+
 }  // namespace
 
 void info(std::string_view ns, std::string_view text) {
-  std::lock_guard<std::mutex> lock(log_mutex());
-  std::cerr << '[' << ns << "] " << text << '\n';
+  emit(std::cout, "INFO", ns, text);
 }
 
-}  // namespace ec::log
+void warn(std::string_view ns, std::string_view text) {
+  emit(std::cerr, "WARN", ns, text);
+}
 
-#endif  // NDEBUG
+void err(std::string_view ns, std::string_view text) {
+  emit(std::cerr, "ERR ", ns, text);
+}
+
+}  // namespace s21::log

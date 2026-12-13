@@ -9,6 +9,7 @@
 #include <model/texture.h>
 #include <model/wireframe_mesh.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -21,20 +22,12 @@ class GLAreaWidget : public Gtk::GLArea {
   ~GLAreaWidget() override = default;
 
   void SetScene(model::SceneSettings* scene);
-  void UploadModel(const model::Mesh& m);
-  Vector<uint8_t> CaptureFrame();
 
-  // t = nullptr clears (unloads) current texure.
-  void UploadTexture(const model::Texture* t) {
-    if (!get_realized() || renderer_ == nullptr) return;
-    // make_current();
-    if (t) {
-      renderer_->UploadTexture(*t);
-    } else {
-      renderer_->ClearTexture();
-    }
-    queue_render();
-  }
+  void NewMesh(const model::Mesh& m, uint32_t id);
+  void RemoveObject(uint32_t id);
+  void UploadTextureForObject(uint32_t id, const model::Texture* t);
+
+  Vector<uint8_t> CaptureFrame();
 
   std::function<void(int, int)> on_resized;
 
@@ -47,7 +40,6 @@ class GLAreaWidget : public Gtk::GLArea {
  private:
   std::unique_ptr<GLRenderer> renderer_;
   model::SceneSettings* scene_ = nullptr;
-  bool model_uploaded_ = false;
 };
 
 }  // namespace ec::view

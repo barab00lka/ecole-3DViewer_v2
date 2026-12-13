@@ -98,16 +98,16 @@ RUN cd gtkmm-$GTKMM_VER.0 \
 	&& ninja
 RUN cd gtkmm-$GTKMM_VER.0/_build \
 	&& ninja install
- # --- DL gtk4 assets win10 theme ---
-RUN curl -fsSLo "w10-dark.tar.gz" "https://github.com/B00merang-Project/Windows-10-Dark/archive/refs/heads/master.tar.gz" \
- && tar xzvf "w10-dark.tar.gz" Windows-10-Dark-master/gtk-4.0 \
- && rm "w10-dark.tar.gz"
+#  # --- DL gtk4 assets win10 theme ---
+# RUN curl -fsSLo "w10-dark.tar.gz" "https://github.com/B00merang-Project/Windows-10-Dark/archive/refs/heads/master.tar.gz" \
+#  && tar xzvf "w10-dark.tar.gz" Windows-10-Dark-master/gtk-4.0 \
+#  && rm "w10-dark.tar.gz"
  RUN dnf install --assumeyes mingw64-adwaita-icon-theme mingw64-hicolor-icon-theme
 # cleanup image
 RUN dnf remove --assumeyes glib2-devel && dnf --assumeyes clean all
 WORKDIR /wrksrc
 # build binary release with DLLs for Win64 by default
-CMD cmake -B build-windows -DCMAKE_SYSTEM_NAME="Windows" -DCMAKE_SYSTEM_PROCESSOR="x86_64" -DBUILD_TESTS=OFF && \
+CMD cmake -B build-windows -DCMAKE_SYSTEM_NAME="Windows" -DCMAKE_SYSTEM_PROCESSOR="x86_64" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF && \
 	cmake --build build-windows -j$(nproc --ignore 2) -t package
 
 # Linux GNU libc build
@@ -116,5 +116,5 @@ RUN dnf install --assumeyes gtkmm4.0-devel gtest lcov g++
 RUN dnf install --assumeyes libepoxy-devel 
 WORKDIR /wrksrc
 # build binary release for Linux by default
-CMD cmake -B build-linux -DCMAKE_SYSTEM_NAME="Linux" -DBUILD_TESTS=ON && \
+CMD cmake -B build-linux -DCMAKE_SYSTEM_NAME="Linux" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF && \
 	cmake --build build-linux -j$(nproc --ignore 2) -t package

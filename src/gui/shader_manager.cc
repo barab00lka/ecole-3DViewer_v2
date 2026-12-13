@@ -54,15 +54,15 @@ void ShaderMngr::checkCompileErrors(unsigned int shader, std::string type) {
     glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
     if (!success) {
       glGetShaderInfoLog(shader, 1024, NULL, infoLog);
-      LOG_INFO("model",
-               std::format("ERROR::SHADER_COMPILATION_ERROR of type: {}\n {}",
-                           type, infoLog));
+      LOG_ERR("model",
+              std::format("ERROR::SHADER_COMPILATION_ERROR of type: {}\n {}",
+                          type, infoLog));
     }
   } else {
     glGetProgramiv(shader, GL_LINK_STATUS, &success);
     if (!success) {
       glGetProgramInfoLog(shader, 1024, NULL, infoLog);
-      LOG_INFO(
+      LOG_ERR(
           "model",
           std::format("ERROR::SHADER_PROGRAM_LINKING_ERROR of type: {}\n {}",
                       type, infoLog));
@@ -75,8 +75,8 @@ GLint ShaderMngr::retrieveUniform(const std::string& uniform_name) {
     return uniform_locations_[uniform_name];
   }
   GLint loc = glGetUniformLocation(ID_, uniform_name.c_str());
-  ASSERT_EX(loc != -1, LOG_INFO("model", std::format("Uniform not found: {}",
-                                                     uniform_name)));
+  ASSERT_EX(loc != -1, LOG_ERR("model", std::format("Uniform not found: {}",
+                                                    uniform_name)));
   return loc;
 }
 
@@ -99,5 +99,26 @@ void ShaderMngr::set_u_float(const std::string& name, const float v) {
 
 void ShaderMngr::set_u_int(const std::string& name, int v) {
   glUniform1i(retrieveUniform(name), v);
+}
+
+void ShaderMngr::set_u_float3_array(const std::string& uniform_name,
+                                    const float* values, int count) {
+  glUniform3fv(retrieveUniform(uniform_name), count, values);
+}
+
+void ShaderMngr::set_u_float_array(const std::string& uniform_name,
+                                   const float* values, int count) {
+  glUniform1fv(retrieveUniform(uniform_name), count, values);
+}
+
+void ShaderMngr::set_u_bool_array(const std::string& uniform_name,
+                                  const bool* values, int count) {
+  // Convert bool to int for glUniform1iv
+  GLint* int_values = new GLint[count];
+  for (int i = 0; i < count; ++i) {
+    int_values[i] = values[i] ? 1 : 0;
+  }
+  glUniform1iv(retrieveUniform(uniform_name), count, int_values);
+  delete[] int_values;
 }
 }  // namespace ec::view

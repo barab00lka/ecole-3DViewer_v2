@@ -1,6 +1,14 @@
 # Prerequisites
 *.d
 
+# testing artifacts
+src/*.bmp
+src/*.png
+src/*.jpg
+src/*.json
+src/*.gif
+src/obj/
+
 # Object files
 *.o
 *.ko

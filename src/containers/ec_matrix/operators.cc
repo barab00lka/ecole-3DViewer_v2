@@ -8,8 +8,9 @@ using namespace ec;
 // index (AT) operator
 float& Matrix::operator()(int row, int col) & {
 #ifndef NDEBUG
-  if (row < 0 || row >= rows_ || col < 0 || col >= cols_)
+  if (row < 0 || row >= rows_ || col < 0 || col >= cols_) {
     throw std::out_of_range("Index out of range");
+  }
 #endif
   return matrix_[(row * cols_) + col];
 }
@@ -17,8 +18,9 @@ float& Matrix::operator()(int row, int col) & {
 // index (AT) operator const read-only reference
 const float& Matrix::operator()(int row, int col) const& {
 #ifndef NDEBUG
-  if (row < 0 || row >= rows_ || col < 0 || col >= cols_)
+  if (row < 0 || row >= rows_ || col < 0 || col >= cols_) {
     throw std::out_of_range("Index out of range");
+  }
 #endif
   return matrix_[(row * cols_) + col];
 }

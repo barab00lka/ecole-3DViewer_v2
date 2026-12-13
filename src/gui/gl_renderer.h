@@ -8,43 +8,79 @@
 #include <model/texture.h>
 #include <model/wireframe_mesh.h>
 
+#include <cstdint>
+#include <unordered_map>
+#include <utility>
+
 namespace ec::view {
 using ec::Vector;
+using std::unordered_map;
 
-// Данный класс инкапсулирует в себе всю работу с видеокартой через OpenGL
 class GLRenderer {
  public:
-  static constexpr int kFramebufferChannels = 4;  // GL_RGBA
-  GLRenderer() : shader_(kVertexShaderSrc, kFragmentShaderSrc) {
-    glUseProgram(shader_.get_program_id());
-  };
-  GLRenderer(const GLRenderer& o) = delete;
-  ~GLRenderer() {
-    DeleteBuffers();
-    ClearTexture();
+  static constexpr int kFramebufferChannels = 4;
+
+  GLRenderer()
+      : gpu_objects_(5),
+        objects_shader_(kVertexShaderSrc, kFragmentShaderSrc),
+        overlay_grid_shader_(kOverlayGridVertexShaderSrc,
+                             kOverlayGridFragShaderSrc) {
+    InitFloor();
   }
+  GLRenderer(const GLRenderer&) = delete;
+  ~GLRenderer();
 
  public:
-  // takes width and height of the whole frame by default
   Vector<uint8_t> Snapshot(int width = -1, int height = -1);
-  void UploadModel(const model::Mesh& m);
   void RenderFrame(model::SceneSettings* const cur_scene);
-  void UploadTexture(const model::Texture& t);
-  void ClearTexture();
+
+  void UploadMesh(const model::Mesh& m, uint32_t id);
+  void DeleteMesh(uint32_t id);
+  void UploadTexture(uint32_t id, const model::Texture& t);
+  void ClearTexture(uint32_t id);
+  void InitFloor();
+  void RenderFloor(const model::Camera& viewport,
+                   const model::ColorRGBA& grid_col = {.5f, .5f, .5f, .5f});
 
  protected:
-  void DeleteBuffers() {
-    if (VAO) glDeleteVertexArrays(1, &VAO);
-    if (VBO) glDeleteBuffers(1, &VBO);
-    if (EBO) glDeleteBuffers(1, &EBO);
-    if (wireframe_EBO) glDeleteBuffers(1, &wireframe_EBO);
-  }
+  struct GpuObject {
+    GpuObject() = default;
+    GpuObject(const GpuObject&) = delete;
+    GpuObject& operator=(const GpuObject&) = delete;
+    GpuObject(GpuObject&& o) noexcept { swap(o); }
+    GpuObject& operator=(GpuObject&& o) noexcept {
+      swap(o);
+      return *this;
+    }
+    ~GpuObject() {
+      if (vao) glDeleteVertexArrays(1, &vao);
+      if (vbo) glDeleteBuffers(1, &vbo);
+      if (ebo) glDeleteBuffers(1, &ebo);
+      if (wireframe_ebo) glDeleteBuffers(1, &wireframe_ebo);
+      if (tex_id) glDeleteTextures(1, &tex_id);
+    }
+    void swap(GpuObject& o) noexcept {
+      std::swap(vao, o.vao);
+      std::swap(vbo, o.vbo);
+      std::swap(ebo, o.ebo);
+      std::swap(wireframe_ebo, o.wireframe_ebo);
+      std::swap(tex_id, o.tex_id);
+    }
+
+    uint32_t id = 0;
+    GLuint vao = 0, vbo = 0, ebo = 0, wireframe_ebo = 0;
+    GLuint tex_id = 0;
+    GLsizei index_count = 0;
+    GLsizei vertex_count = 0;
+    GLsizei wireframe_index_count = 0;
+  };
 
  private:
-  ShaderMngr shader_;
-  GLuint VAO = 0, VBO = 0, EBO = 0, wireframe_EBO = 0, tex_id_ = 0;
-  GLsizei ebo_index_count_ = 0, vbo_vertex_count_ = 0,
-          wireframe_index_count_ = 0;
+  unordered_map<uint32_t, GpuObject> gpu_objects_;
+  ShaderMngr objects_shader_, overlay_grid_shader_;
+
+  GpuObject overlay_grid_;
 };
+
 }  // namespace ec::view
 #endif

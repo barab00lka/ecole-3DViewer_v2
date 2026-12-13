@@ -5,7 +5,6 @@
 #include <gtkmm/label.h>
 #include <gtkmm/overlay.h>
 
-#include <format>
 #include <string>
 
 namespace ec::view {

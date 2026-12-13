@@ -1,46 +1,44 @@
 cmake_minimum_required(VERSION 3.27...3.28)
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # misc
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake)
 
 # Name of the project
-project(CPP_3DViewer VERSION 0.2.1)
+project(CPP_3DViewer VERSION 0.2.2)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-	add_compile_options(
-		-fPIE
-		-fstack-protector-strong
-		-ftrapv
-		-flto
-	)
+# Platform detection
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(OS_LINUX ON)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(OS_MACOS ON)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(OS_WINDOWS ON)
 endif()
-
-# Helper function to open URL/file in default browser
-function(open_url URL)
-    if(OS_LINUX)
-        execute_process(COMMAND xdg-open "${URL}")
-    elseif(OS_MACOS)
-        execute_process(COMMAND open "${URL}")
-    elseif(OS_WINDOWS)
-        execute_process(COMMAND cmd /C start "" "${URL}")
-    endif()
-endfunction()
-
-find_package(PkgConfig)
-pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET 
-	gtkmm-4.0
-)
-pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET 
-	epoxy
-)
 
 find_program(CCACHE_PATH ccache HINTS ENV PATH)
 if(CCACHE_PATH)
   message(STATUS "Using ccache: ${CCACHE_PATH}")
   set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PATH}")
   set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PATH}")
+endif()
+
+# Options
+option(BUILD_TESTS "Build tests" OFF)
+if (CMAKE_BUILD_TYPE STREQUAL "RelWithAssertions")
+	add_compile_options(
+		-O2
+		-DDEBUG
+	)
+endif()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux|Darwin")
+	add_compile_options(-flto)
+endif()
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+	add_compile_options(-ftrapv)
 endif()
 
 add_library(cgif STATIC
@@ -67,6 +65,9 @@ add_library(model_lib STATIC
     model/camera.cc
     model/color.cc
 	model/texture.cc
+    model/object.cc
+    model/primitive_factory.cc
+	model/raytracer.cc
 )
 target_include_directories(model_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -77,51 +78,91 @@ target_link_libraries(model_lib PRIVATE
     fast_obj_lib
 	ec_matrix
 )
-target_compile_features(model_lib PRIVATE cxx_std_20)
 target_compile_options(model_lib PUBLIC 
 	-Wall
 	-Wextra
 	-Werror
 )
+if (BUILD_TESTS)
+	find_package(GTest QUIET)
+    if (NOT GTest_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(
+            googletest
+            GIT_REPOSITORY https://github.com/google/googletest.git
+            GIT_TAG        988ea2c1798de7779f656df2281dd36d6039a17a
+        )
+        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(googletest)
+    endif()
+	
+	add_executable(model_tests
+	    tests/tests.cc
+	)
+	target_link_libraries(model_tests PRIVATE
+	    model_lib
+	    GTest::gtest_main
+	)
+	include(GoogleTest)
+	gtest_discover_tests(model_tests)
+	
+	enable_testing()
+	set(UNIT_TEST model_tests)
+	add_test(NAME ${UNIT_TEST} COMMAND ${UNIT_TEST})
+	add_custom_target(tests
+	    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+	    DEPENDS ${UNIT_TEST}
+	)
+endif()
+# Coverage with lcov (Linux only)
+if (CMAKE_BUILD_TYPE STREQUAL "Coverage")
+    include(CodeCoverage)
+    append_coverage_compiler_flags()
+    setup_target_for_coverage_lcov(
+        NAME coverage
+        EXECUTABLE model_tests
+        DEPENDENCIES model_tests
+        BASE_DIRECTORY ${CMAKE_SOURCE_DIR}
+        LCOV_ARGS --ignore-errors unused,inconsistent,inconsistent,mismatch 
+        GENHTML_ARGS --ignore-errors mismatch
+        EXCLUDE "/usr/*"
+		"${CMAKE_BUILD_DIR}/_deps" # gtest dir
+		"${CMAKE_SOURCE_DIR}/thirdparty/*"
+        "${CMAKE_SOURCE_DIR}/containers/*"
+        "${CMAKE_SOURCE_DIR}/tests/*"
+    )
+endif()
 
-add_library(tinyfd_lib STATIC
-    thirdparty/tinyfiledialogs/tinyfiledialogs.cc
+find_package(PkgConfig)
+pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET 
+	gtkmm-4.0
 )
-target_include_directories(tinyfd_lib PUBLIC
-    thirdparty/tinyfiledialogs
+pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET 
+	epoxy
 )
-# fedora mingw-g++ does not like {0} initializer
-target_compile_options(tinyfd_lib PRIVATE
-	-Wall
-	-Wextra
-	-Werror
-    -Wno-missing-field-initializers
-    -Wno-cast-function-type
-)
-
 add_executable(3DViewer
 	main.cc
-	gui/main_window.cc
-	gui/styling_widget.cc
 	gui/affine_widget.cc
-	gui/screencast_widget.cc
-	gui/glarea_widget.cc
-	gui/gl_renderer.cc
-	gui/shader_manager.cc
+	gui/common.cc
 	gui/config.cc
 	gui/gif_writer.cc
+	gui/gl_renderer.cc
+	gui/glarea_widget.cc
+	gui/lighting_widget.cc
+	gui/main_window.cc
+	gui/preview_window.cc
+	gui/screencast_widget.cc
+	gui/shader_manager.cc
+	gui/styling_widget.cc
 	misc/logger.cc
 	controller/scene_controller.cc
 )
-
 target_link_libraries(3DViewer PRIVATE
 	model_lib
-	tinyfd_lib
 	cgif
 	PkgConfig::GTKMM
 	PkgConfig::EPOXY
 )
-target_compile_features(3DViewer PRIVATE cxx_std_20)
 target_include_directories(3DViewer PUBLIC 
 	${CMAKE_CURRENT_SOURCE_DIR}
 	thirdparty/cgif/inc
@@ -152,36 +193,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     endif()
 endif()
 
-if (BUILD_TESTS)
-	include(FetchContent)
-	FetchContent_Declare(
-	  googletest
-	  GIT_REPOSITORY https://github.com/google/googletest.git
-	  GIT_TAG        988ea2c1798de7779f656df2281dd36d6039a17a
-	  FIND_PACKAGE_ARGS NAMES GTest
-	)
-	set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-	FetchContent_MakeAvailable(googletest)
-	
-	add_executable(model_tests
-	    tests/tests.cc
-	)
-	target_link_libraries(model_tests PRIVATE
-	    model_lib
-	    GTest::gtest_main
-	)
-	include(GoogleTest)
-	gtest_discover_tests(model_tests)
-	
-	enable_testing()
-	set(UNIT_TEST model_tests)
-	add_test(NAME ${UNIT_TEST} COMMAND ${UNIT_TEST})
-	add_custom_target(tests
-	    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
-	    DEPENDS ${UNIT_TEST}
-	)
-endif()
-
 # Linters
 file(
 	GLOB_RECURSE
@@ -201,19 +212,25 @@ file(
 	./containers/*.h
 )
 add_custom_target(fmt
-   COMMAND clang-format -i ${ALL_SOURCE_FILES}
+   COMMAND clang-format -i ${ALL_SOURCE_FILES} --style=Google
    USES_TERMINAL
    VERBATIM
 )
 set_source_files_properties( # skip clang-tidy for these sources
-	thirdparty/tinyfiledialogs/tinyfiledialogs.cc
-	thirdparty/tinyfiledialogs/tinyfiledialogs.h
 	thirdparty/fast_obj/fast_obj.h
 	thirdparty/fast_obj/fast_obj.c
+	thirdparty/nlohmann/json.hpp
+	thirdparty/stb/stb_image.h
 	PROPERTIES
 	SKIP_LINTING ON
 )
 include(Tidy) # if clang-tidy available runs it on all source files
+# set(CMAKE_CXX_INCLUDE_WHAT_YOU_USE 
+#     "include-what-you-use"
+#     "-Xiwyu" "--check_system_headers=0" 
+#     "-Xiwyu" "--error" # Превращает предупреждения IWYU в ошибки сборки
+#     CACHE STRING "IWYU command"
+# )
 
 # Doxygen documentation
 find_program(DOXYGEN_PATH doxygen)
@@ -231,6 +248,7 @@ else()
     message(WARNING "Doxygen not found, 'dvi' target will not be available")
 endif()
 
+# Install targets
 include(GNUInstallDirs)
 
 install(TARGETS 3DViewer
@@ -248,22 +266,24 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     install(DIRECTORY "${MINGW_SYSROOT}/share/icons"
         DESTINATION share
     )
+
+    install(DIRECTORY "${MINGW_SYSROOT}/share/glib-2.0/schemas"
+        DESTINATION share/glib-2.0
+    )
+
+	# install(DIRECTORY "/tmp/Windows-10-Dark-master/"
+	#     DESTINATION "${CMAKE_INSTALL_DATADIR}/themes/Windows10"
+	# )
     # Compile schemas in the staged install tree during installation/packaging.
     install(CODE "
         execute_process(
             COMMAND glib-compile-schemas ${MINGW_SYSROOT}/share/glib-2.0/schemas --strict
             RESULT_VARIABLE result
-        )
+       )
         if(NOT result EQUAL 0)
             message(FATAL_ERROR \"glib-compile-schemas failed\")
         endif()
     ")
-    install(DIRECTORY "${MINGW_SYSROOT}/share/glib-2.0/schemas"
-        DESTINATION share/glib-2.0
-    )
-	install(DIRECTORY "/tmp/Windows-10-Dark-master/"
-	    DESTINATION "${CMAKE_INSTALL_DATADIR}/themes/Windows10"
-	)
 endif()
 
 set(CPACK_PACKAGE_NAME        "${PROJECT_NAME}")
@@ -283,22 +303,3 @@ include(CPack)
 add_custom_target(uninstall
     "${CMAKE_COMMAND}" -P "${CMAKE_MODULE_PATH}/uninstall.cmake"
 )
-
-# Coverage with lcov (Linux only)
-if (CMAKE_BUILD_TYPE STREQUAL "Coverage")
-    include(CodeCoverage)
-    append_coverage_compiler_flags()
-    setup_target_for_coverage_lcov(
-        NAME coverage
-        EXECUTABLE model_tests
-        DEPENDENCIES model_tests
-        BASE_DIRECTORY ${CMAKE_SOURCE_DIR}
-        LCOV_ARGS --ignore-errors unused,inconsistent,inconsistent,mismatch 
-        GENHTML_ARGS --ignore-errors mismatch
-        EXCLUDE "/usr/*"
-        "${CMAKE_BUILD_DIR}/_deps"
-        "${CMAKE_SOURCE_DIR}/thirdparty/*"
-        "${CMAKE_SOURCE_DIR}/containers/*"
-        "${CMAKE_SOURCE_DIR}/tests/*"
-    )
-endif()

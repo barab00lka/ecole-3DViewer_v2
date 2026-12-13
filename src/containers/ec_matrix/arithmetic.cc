@@ -83,11 +83,12 @@ Matrix Matrix::Minor(int sRow, int sCol) const {
   Matrix m(rows_ - 1, cols_ - 1);
   for (auto i = 0, mi = 0; i < rows_; ++i) {
     if (i != sRow) {  // пропуск строки в миноре
-      for (auto j = 0, mj = 0; j < cols_; ++j)
+      for (auto j = 0, mj = 0; j < cols_; ++j) {
         if (j != sCol) {  // пропуск столбца в миноре
           m(mi, mj) = (*this)(i, j);
           mj += 1;
         }
+      }
       mi += 1;
     }
   }
@@ -96,16 +97,18 @@ Matrix Matrix::Minor(int sRow, int sCol) const {
 
 // Using Gauss method O(n^3) with Partial pivoting.
 float Matrix::Determinant() const {
-  if (!IsSquare())
+  if (!IsSquare()) {
     throw std::invalid_argument(
         "Cannot calculate minor matrix: parent matrix must be square.");
+  }
 
-  if (rows_ == 0)
+  if (rows_ == 0) {
     return 1.0;
-  else if (rows_ == 1)
+  } else if (rows_ == 1) {
     return (*this)(0, 0);
-  else if (rows_ == 2)
+  } else if (rows_ == 2) {
     return (*this)(0, 0) * (*this)(1, 1) - (*this)(0, 1) * (*this)(1, 0);
+  }
 
   Matrix temp(*this);
   float det = 1.0;
@@ -114,8 +117,9 @@ float Matrix::Determinant() const {
   for (int i = 0; i < n; ++i) {
     // Partial pivoting
     int pivot_row = i;
-    for (int j = i + 1; j < n; ++j)
+    for (int j = i + 1; j < n; ++j) {
       if (std::abs(temp(j, i)) > std::abs(temp(pivot_row, i))) pivot_row = j;
+    }
 
     if (std::abs(temp(pivot_row, i)) < kEpsilon) {
       det = 0.0;

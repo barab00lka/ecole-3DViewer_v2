@@ -36,16 +36,15 @@ struct Mesh {
   // Computes smooth vertex normals by averaging face normals of adjacent
   // triangles. Used when the OBJ file does not provide 'vn' normals.
   void compute_vertex_normals();
+  void compute_metadata(double file_size_kib);
 
-  // Data members
-  std::string fname = {};
-  double size_kib = 0;
-  // mesh Data
   Vector<VertexAttributes> vertices = {};
   Vector<uint32_t> facets = {};
-  std::size_t polygon_count = 0, vertex_count = 0, edge_count = 0;
   Vec3D center = {0, 0, 0};
   float radius = .0f;
+  std::string fname = {};
+  double size_kib = 0;
+  std::size_t polygon_count = 0, vertex_count = 0, uniq_edge_count = 0;
 };
 }  // namespace ec::model
 #endif

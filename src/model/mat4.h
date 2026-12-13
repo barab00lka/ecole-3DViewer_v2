@@ -82,7 +82,9 @@ struct MyMat4 : public BaseMatrix {
     rotz(1, 1) = cos(rad);
     return rotz;
   }
-  static MyMat4 RotationEuler(float rx, float ry, float rz) noexcept;
+  static MyMat4 RotationEuler(float rx, float ry, float rz) noexcept {
+    return RotationX(rx) * RotationY(ry) * RotationZ(rz);
+  }
 
   static MyMat4 Perspective(float fovY, float aspect, float n,
                             float f) noexcept {
@@ -117,5 +119,15 @@ struct MyMat4 : public BaseMatrix {
   using BaseMatrix::InverseMatrix;
   using BaseMatrix::Transposed;
 };
+
+// Transforms a 3D point by a 4x4 matrix with perspective divide.
+inline Vec3D TransformPoint(const MyMat4& m, const Vec3D& p) {
+  const float x = m(0, 0) * p.x + m(0, 1) * p.y + m(0, 2) * p.z + m(0, 3);
+  const float y = m(1, 0) * p.x + m(1, 1) * p.y + m(1, 2) * p.z + m(1, 3);
+  const float z = m(2, 0) * p.x + m(2, 1) * p.y + m(2, 2) * p.z + m(2, 3);
+  const float w = m(3, 0) * p.x + m(3, 1) * p.y + m(3, 2) * p.z + m(3, 3);
+  return w == 0.0f ? Vec3D{x, y, z} : Vec3D{x / w, y / w, z / w};
+}
+
 }  // namespace ec::model
 #endif
