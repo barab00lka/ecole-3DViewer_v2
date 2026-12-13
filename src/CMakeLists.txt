@@ -292,7 +292,15 @@ set(CPACK_PACKAGE_DESCRIPTION "3D Viewer")
 set(CPACK_GENERATOR "TGZ;ZIP")
 set(CPACK_SOURCE_GENERATOR "TGZ;ZIP")
 set(CPACK_SOURCE_IGNORE_FILES
-    "/build/"
+	"^build"            # top-level build*
+	"/build"            # any nested build
+	"/obj/"
+    "/\\.cache/"
+	"\\.png$"
+	"\\.json$"
+	"\\.gif$"
+	"\\.jpg$"
+	"\\.bmp$"
     "/\\.git/"
     "~$"
     "\\.o$"
