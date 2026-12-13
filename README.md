@@ -2,7 +2,12 @@
 A simple GTK4 + OpenGL 3D model viewer. 
 Currently a work in progress.
 
-## Development builds
+## Screenshots
+[![Screenshot](screenshots/image.jpg)](screenshots/image.jpg)
+[![Screenshot](screenshots/ak.jpg)](screenshots/ak.jpg)
+[![Screenshot](screenshots/render-example.jpg)](screenshots/render-example.jpg)
+
+## Development build
 Build dependencies:
  - a C++20 compiler toolchain (gcc / clang)
  - cmake 
@@ -36,13 +41,8 @@ Releases are built in a Fedora container, so for this you need either Docker or 
 ```
 > [!NOTE]
 > A Fedora container image with Mingw toolchain will be created and used for the build. You need ~2.5G free space for it.
-> An archive with a PE executable (3DViewer.exe) and all needed DLLs will be created in build directory on the host
+> An archive with a PE executable (3DViewer.exe) and all needed DLLs will be created in build directory on the host.
 > You might need to turn off Defender if you get DLL errors when running the app  
-
-## Screenshots
-[![Screenshot](screenshots/image.jpg)](screenshots/image.jpg)
-[![Screenshot](screenshots/ak.jpg)](screenshots/ak.jpg)
-[![Screenshot](screenshots/render-example.jpg)](screenshots/render-example.jpg)
 
 ## Usage
 

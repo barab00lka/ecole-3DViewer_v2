@@ -9,15 +9,6 @@ set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake)
 # Name of the project
 project(CPP_3DViewer VERSION 0.2.2)
 
-# Platform detection
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(OS_LINUX ON)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    set(OS_MACOS ON)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    set(OS_WINDOWS ON)
-endif()
-
 find_program(CCACHE_PATH ccache HINTS ENV PATH)
 if(CCACHE_PATH)
   message(STATUS "Using ccache: ${CCACHE_PATH}")
@@ -34,7 +25,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "RelWithAssertions")
 	)
 endif()
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux|Darwin")
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 	add_compile_options(-flto)
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -292,7 +283,15 @@ set(CPACK_PACKAGE_DESCRIPTION "3D Viewer")
 set(CPACK_GENERATOR "TGZ;ZIP")
 set(CPACK_SOURCE_GENERATOR "TGZ;ZIP")
 set(CPACK_SOURCE_IGNORE_FILES
-    "/build/"
+	"^build"            # top-level build*
+	"/build"            # any nested build
+	"/obj/"
+    "/\\.cache/"
+	"\\.png$"
+	"\\.json$"
+	"\\.gif$"
+	"\\.jpg$"
+	"\\.bmp$"
     "/\\.git/"
     "~$"
     "\\.o$"
