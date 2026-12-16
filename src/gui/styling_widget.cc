@@ -361,7 +361,8 @@ void StylingWidget::onUVMapPathChosen(std::string path) {
     try {
       const std::string final_path =
           save_rgba_image(path, ".bmp", out->rgba.data(), out->w, out->h,
-                          /*flip_vertically=*/false);
+                          /*flip_vertically=*/false,
+                          /*has_alpha=*/false);
       LOG_WARN("GUI", "Saved to: " + final_path);
     } catch (const std::exception& e) {
       LOG_ERR("GUI", std::string("Save failed: ") + e.what());

@@ -128,10 +128,10 @@ MainWindow::MainWindow(int argc, char* argv[])
       bar->pack_start(btn_primitive_);
     }
 
-    // Setup screencasting menu
+    // Setup screencasting and rendering menu
     {
       bar->pack_start(btn_capture_);
-      btn_capture_.set_popover(*createScreencastMenu());
+      btn_capture_.set_popover(*createCaptureMenu());
       btn_capture_.set_label("Save");
       btn_capture_.set_visible(false);  // becomes visible when model loaded
       btn_capture_.set_icon_name("camera-photo-symbolic");
@@ -141,21 +141,7 @@ MainWindow::MainWindow(int argc, char* argv[])
       screencast_bar_.set_show_text(true);
       screencast_bar_.set_visible(false);
       screencast_bar_.set_margin(6);
-    }
-
-    // Setup Ray-tracing render controls
-    {
-      btn_raytrace_.set_tooltip_text(
-          "Render the scene with ray tracing and save to BMP/PNG/JPEG");
-      btn_raytrace_.signal_clicked().connect(
-          sigc::mem_fun(*this, &MainWindow::onRaytraceClicked));
-      btn_raytrace_.set_visible(false);  // becomes visible when model loaded
-      bar->pack_start(btn_raytrace_);
-      // Render progress bar
-      bar->pack_start(raytrace_bar_);
-      raytrace_bar_.set_show_text(true);
-      raytrace_bar_.set_visible(false);
-      raytrace_bar_.set_show_text(true);
+      screencast_bar_.set_hexpand(false);
     }
 
     // Side controls Stack reveal button
@@ -514,14 +500,18 @@ void MainWindow::viewport_size_lock() {
   btn_reveal_sidebar_.set_sensitive(false);
   set_size_request(get_size(Gtk::Orientation::HORIZONTAL),
                    get_size(Gtk::Orientation::VERTICAL));
-  gl_canvas_.set_expand(false);
-  overlay_.set_vexpand(false);
   set_resizable(false);
+  // gl_canvas_.set_expand(false);
+  
+  overlay_.set_size_request(overlay_.get_size(Gtk::Orientation::HORIZONTAL),
+                            overlay_.get_size(Gtk::Orientation::VERTICAL));
+  overlay_.set_expand(false);
 }
 void MainWindow::viewport_size_unlock() {
-  gl_canvas_.set_expand();
-  overlay_.set_vexpand(false);
-  btn_reveal_sidebar_.set_sensitive();
   set_resizable();
   set_size_request();
+  overlay_.set_expand();
+  overlay_.set_size_request();
+  // gl_canvas_.set_expand();
+  btn_reveal_sidebar_.set_sensitive();
 }

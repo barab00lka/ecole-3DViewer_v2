@@ -64,7 +64,7 @@ class MainWindow : public Gtk::ApplicationWindow {
                                 Glib::RefPtr<Gtk::Adjustment>& p_adj,
                                 const float initial = 0.0f);
   Gtk::Box* createAffineControls();
-  Gtk::PopoverMenu* createScreencastMenu();
+  Gtk::PopoverMenu* createCaptureMenu();
   Gtk::PopoverMenu* createPrimitiveMenu();
 
  private:
@@ -118,7 +118,7 @@ class MainWindow : public Gtk::ApplicationWindow {
       btn_screenshot_{"Screenshot (JPEG / BMP)"},
       btn_screencast_preview_{"Preview of the model rotating (GIF 5s)"},
 
-      btn_raytrace_{"Render (Ray Tracing)"};
+      btn_raytrace_{"Render the scene with ray tracing and save to BMP/PNG/JPEG"};
   Gtk::ProgressBar screencast_bar_, raytrace_bar_;
   List<Vector<uint8_t>> screencast_frames_;
   sigc::connection screencast_timer_{}, save_pulse_timer_{}, raytrace_timer_{};

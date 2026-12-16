@@ -1,36 +1,35 @@
 #include <glibmm/main.h>
 #include <gui/common.h>
+#include <gtkmm/separator.h>
 #include <gui/main_window.h>
 namespace ec::view {
 
-// Screencast dropdown menu:
-// screenshot: bmp / jpeg;
-// screencast: 5s at 10fps converted to gif
-// screencast with model preview: 5s at 10fps converted to gif, model spins
-// around Y axis
-Gtk::PopoverMenu* MainWindow::createScreencastMenu() {
+Gtk::PopoverMenu* MainWindow::createCaptureMenu() {
   auto* menu = Gtk::make_managed<Gtk::PopoverMenu>();
-  auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
-  box->set_margin(6);
-
-  btn_screenshot_.signal_clicked().connect([this, menu]() {
+  auto* box  = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
+ 
+   btn_screenshot_.signal_clicked().connect([this, menu]() {
+     menu->popdown();
+     onSaveScreenshot();
+   });
+   btn_screencast_.signal_clicked().connect([this, menu]() {
+     menu->popdown();
+     onSaveScreencast(false);
+   });
+   btn_screencast_preview_.signal_clicked().connect([this, menu]() {
+     menu->popdown();
+     onSaveScreencast(true);
+   });
+    btn_raytrace_.signal_clicked().connect([this, menu]() {
     menu->popdown();
-    onSaveScreenshot();
+    onRaytraceClicked();
   });
-  btn_screencast_.signal_clicked().connect([this, menu]() {
-    menu->popdown();
-    onSaveScreencast(false);
-  });
-  btn_screencast_preview_.signal_clicked().connect([this, menu]() {
-    menu->popdown();
-    onSaveScreencast(true);
-  });
-  box->append(btn_screenshot_);
-  box->append(btn_screencast_);
-  box->append(btn_screencast_preview_);
+   box->append(btn_screenshot_);
+   box->append(btn_screencast_);
+   box->append(btn_screencast_preview_);
+   box->append(btn_raytrace_);
 
   menu->set_child(*box);
-
   return menu;
 }
 
@@ -48,6 +47,7 @@ bool MainWindow::on_framecapture_timeout(bool rotate) {
                      [this, viewport_scale](std::string path) {
                        onScreencastPathChosen(viewport_scale, std::move(path));
                      });
+    viewport_size_unlock();
     return false;  // stop the timer
   }
 
@@ -60,9 +60,9 @@ bool MainWindow::on_framecapture_timeout(bool rotate) {
 void MainWindow::onScreencastPathChosen(int viewport_scale, std::string path) {
   if (path.empty()) {
     LOG_INFO("GUI", "Saving screencast failed: no path given");
-    screencast_bar_.set_visible(false);
+    // screencast_bar_.set_opacity(0);
+  screencast_bar_.set_visible(false);
     btn_capture_.set_sensitive();
-    viewport_size_unlock();
     return;
   }
 
@@ -87,13 +87,14 @@ void MainWindow::onScreencastPathChosen(int viewport_scale, std::string path) {
   }};
 
   LOG_INFO("GUI", "[worker_ thread] started GIF creation");
-  viewport_size_unlock();
 }
 
 void MainWindow::onScreencastGifReady() {
   save_pulse_timer_.disconnect();
+  // screencast_bar_.set_opacity(0);
   screencast_bar_.set_visible(false);
   btn_capture_.set_sensitive(true);
+  viewport_size_unlock();
 }
 bool MainWindow::on_autosave_timeout() {
   // TODO: barab00lka - use Glib::Dispathcher for this
@@ -151,7 +152,7 @@ void MainWindow::onSaveScreencast(bool rotate) {
   viewport_size_lock();
   screencast_frames_.clear();
   screencast_frames_left_ = kGifTotalFrames;
-  screencast_bar_.set_visible(true);
+  screencast_bar_.set_visible();
   if (rotate) ctl_.OrbitCamera();
   screencast_timer_ = Glib::signal_timeout().connect(
       sigc::bind(sigc::mem_fun(*this, &MainWindow::on_framecapture_timeout),

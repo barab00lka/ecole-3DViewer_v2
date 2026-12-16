@@ -27,7 +27,8 @@ bool has_ext(const std::string& p, const std::string& ext);
 std::string save_rgba_image(const std::string& requested_path,
                             const std::string& default_ext, const uint8_t* rgba,
                             int width, int height,
-                            bool flip_vertically = false);
+                            bool flip_vertically = false,
+                            bool has_alpha=true);
 
 // Non-blocking modal dialog asking the user for a resolution.
 // Width and height are clamped to [1, 1920] and [1, 1440] respectively,

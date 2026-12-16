@@ -83,7 +83,7 @@ Glib::RefPtr<Gtk::EventControllerKey> make_key_controller(
 
 std::string save_rgba_image(const std::string& requested_path,
                             const std::string& default_ext, const uint8_t* rgba,
-                            int width, int height, bool flip_vertically) {
+                            int width, int height, bool flip_vertically,bool has_alpha) {
   if (width <= 0 || height <= 0) {
     throw std::invalid_argument("save_rgba_image: invalid dimensions");
   }
@@ -107,23 +107,27 @@ std::string save_rgba_image(const std::string& requested_path,
 
   const std::size_t pixel_count =
       static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-  const std::size_t src_stride = static_cast<std::size_t>(width) * 4;
+  const std::size_t src_stride = static_cast<std::size_t>(width) * (has_alpha ? 4 : 3);
 
   // JPEG has no alpha, and pixbuf's JPEG encoder corrupts 4-channel input
   // into a 1-component grayscale file. Feed it a 3-channel RGB copy.
   if (format == "jpeg") {
-    Vector<uint8_t> rgb(pixel_count * 3);
-    for (int y = 0; y < height; ++y) {
-      const int sy = flip_vertically ? (height - 1 - y) : y;
-      const uint8_t* src = rgba + static_cast<std::size_t>(sy) * src_stride;
-      uint8_t* dst = rgb.data() + static_cast<std::size_t>(y) * width * 3;
-      for (int x = 0; x < width; ++x) {
-        dst[x * 3] = src[x * 4];
-        dst[x * 3 + 1] = src[x * 4 + 1];
-        dst[x * 3 + 2] = src[x * 4 + 2];
+    auto& jpg_data = rgba;
+    if (has_alpha) {
+      Vector<uint8_t> rgb(pixel_count * 3);
+      for (int y = 0; y < height; ++y) {
+        const int sy = flip_vertically ? (height - 1 - y) : y;
+        const uint8_t* src = rgba + static_cast<std::size_t>(sy) * src_stride;
+        uint8_t* dst = rgb.data() + static_cast<std::size_t>(y) * width * 3;
+        for (int x = 0; x < width; ++x) {
+          dst[x * 3] = src[x * 4];
+          dst[x * 3 + 1] = src[x * 4 + 1];
+          dst[x * 3 + 2] = src[x * 4 + 2];
+        }
       }
+      jpg_data = rgb.data();
     }
-    Gdk::Pixbuf::create_from_data(rgb.data(), Gdk::Colorspace::RGB,
+    Gdk::Pixbuf::create_from_data(jpg_data, Gdk::Colorspace::RGB,
                                   /*has_alpha=*/false, 8, width, height,
                                   /*rowstride=*/width * 3)
         ->save(sPath, format);
@@ -131,23 +135,24 @@ std::string save_rgba_image(const std::string& requested_path,
   }
 
   // PNG and BMP both support real alpha — pass the RGBA buffer through.
+  const int rowstride = width * (has_alpha ? 4 : 3);
   if (flip_vertically) {
-    Vector<uint8_t> flipped(pixel_count * 4);
+    Vector<uint8_t> flipped(pixel_count * (has_alpha ? 4 : 3));
     for (int y = 0; y < height; ++y) {
       const std::size_t sy = static_cast<std::size_t>(height - 1 - y);
       std::memcpy(flipped.data() + static_cast<std::size_t>(y) * src_stride,
                   rgba + sy * src_stride, src_stride);
     }
     Gdk::Pixbuf::create_from_data(flipped.data(), Gdk::Colorspace::RGB,
-                                  /*has_alpha=*/true, 8, width, height,
-                                  /*rowstride=*/width * 4)
+                                  has_alpha, 8, width, height,
+                                  rowstride)
         ->save(sPath, format);
   } else {
     // create_from_data is zero-copy; the buffer must outlive the pixbuf.
     // We call ->save() synchronously, so that holds.
     Gdk::Pixbuf::create_from_data(rgba, Gdk::Colorspace::RGB,
-                                  /*has_alpha=*/true, 8, width, height,
-                                  /*rowstride=*/width * 4)
+                                  has_alpha, 8, width, height,
+                                  rowstride)
         ->save(sPath, format);
   }
   return sPath;
